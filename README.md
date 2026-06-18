@@ -5,7 +5,7 @@ A minimal, shebang-&-python based mass auto-symlinking tool, akin to GNU stow.
 **You will notice a lack of regular commits. This project is extremely minimal by
 design.** Learn to read code and change it up! Hell,
 [make an issue](https://github.com/Solsticely/stowne/issues/new) or [a pull
-request](https://github.com/Solsticely/stowne/edit/trunk/stowne.py). I'd also be
+request](https://github.com/Solsticely/stowne/edit/trunk/stn). I'd also be
 glad to try implementing small features if I find them appropriate!
 
 Other than bugfixes, since this project is intended to stay very minimal there won't
