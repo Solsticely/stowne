@@ -65,7 +65,7 @@ class Config:
         self.target = self.target.resolve()
 
     @classmethod
-    def _browse_source_abs(path: pathlib.Path, hidden_files: list[pathlib.Path]):
+    def _browse_source_abs(cls, path: pathlib.Path, hidden_files: list[pathlib.Path]):
         dirs, links = [path], []
         for i in path.iterdir():
             # Check if path is symlinked
@@ -190,7 +190,7 @@ class Config:
         return count
 
     @classmethod
-    def from_args(args) -> "Config":
+    def from_args(cls, args) -> "Config":
         """
         Get `Config` from `argparse` output, as returned by `parse_args`.
         """
@@ -210,6 +210,7 @@ class Config:
 
     @classmethod
     def from_file(
+        cls,
         config_file_path: str | pathlib.Path,
         source: str | pathlib.Path,
         target: str | pathlib.Path,
@@ -220,6 +221,8 @@ class Config:
         """
         return Config(
             config_path=config_file_path.resolve(),
+            source=source,
+            target=target,
             **tomllib.load(open(config_file_path, "rb")),
             **kwargs,
         )
@@ -240,7 +243,7 @@ def _err(err_inx, *args, **kwargs):
 
 
 def _hint(*args, **kwargs):
-    _keyprint(33, "HINT", *args, end="\n\n", **kwargs)
+    _keyprint(33, "\n    HINT", *args, end="\n\n", **kwargs)
 
 
 def _dry(*args, **kwargs):
