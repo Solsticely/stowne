@@ -9,8 +9,34 @@ import sys
 
 @dataclasses.dataclass
 class Config:
-    args: object  # I don't know the type :<
-    config_path: pathlib.Path | None
+    """
+    The config for a typical invocation of stn. Use `Config.from_args(parse_args())`
+    to get the config from `sys.argv`, or use `Config.from_file` to get it from a
+    `.stowne.toml` file.
+    """
+
+    source: pathlib.Path
+    """
+    Path to the 'blueprint' directory which contains all to-be-linked-to files. 
+    """
+
+    target: pathlib.Path
+    """
+    Path to the target directory which contains all to-be-created/updated links and
+    directories.
+    """
+
+    CONF_PATH = pathlib.Path(".stowne.toml")
+    """
+    Expected path to the config file, relative to the source directory.
+    """
+
+    config_path: pathlib.Path | None = None
+    """
+    Found path to the config file, if exists. This is to avoid creating a link for
+    the config file.
+    """
+
     exclude: list = dataclasses.field(
         default_factory=lambda: [
             ".git",
@@ -19,168 +45,213 @@ class Config:
             ".hgignore",
         ]
     )
+    """
+    List of files (or globs) in the source directory to not link to.
+    """
+
+    dry_run: bool = False
+    """
+    If true, no changes will be commited to disk.
+    """
+
+    delete_mode: bool = False
+    """
+    If true, changes previously made by stowne (when invoked with this
+    source directory) will be undone.
+    """
 
     def __post_init__(self):
-        self.source = self.args.source.resolve()
-        self.target = self.args.target.resolve()
+        self.source = self.source.resolve()
+        self.target = self.target.resolve()
+
+    @classmethod
+    def _browse_source_abs(path: pathlib.Path, hidden_files: list[pathlib.Path]):
+        dirs, links = [path], []
+        for i in path.iterdir():
+            # Check if path is symlinked
+            if i.is_symlink():
+                _warn("Path %s is a symlink, ignoring" % i)
+
+            # Check if path is excluded
+            elif any([i.samefile(j) for j in hidden_files]):
+                continue
+
+            elif i.is_dir():
+                newdirs, newlinks = Config._browse_source_abs(i, hidden_files)
+                dirs += newdirs
+                links += newlinks
+
+            else:
+                links.append(i)
+
+        return dirs, links
+
+    def browse_source(self) -> (list[pathlib.Path], list[pathlib.Path]):
+        """
+        Browse the source directory to find two lists of directories and links to
+        create respectively.
+        """
+        # TODO: use pathlib.Path.full_match instead of pre-globbing all hidden files
+        # when python 3.13 is in debian oldstable
+        hidden_files = [
+            self.source / j
+            for i in self.exclude
+            for j in glob.glob(i, root_dir=self.source, include_hidden=True)
+        ]
+        if self.config_path is not None:
+            hidden_files.append(self.config_path)
+        assert all([i.is_absolute() for i in hidden_files])
+
+        dirs, links = Config._browse_source_abs(self.source, hidden_files)
+        dirs = [i.relative_to(self.source) for i in dirs]
+        links = [i.relative_to(self.source) for i in links]
+
+        return dirs, links
+
+    def create_dirs(self, dirs: list[pathlib.Path]) -> int:
+        """
+        Create the list of directories in the target folder, as returned by
+        `Config.browse_source`.
+
+        Will return the number of directories created.
+        """
+        count = 0
+        for i in dirs:
+            path = self.target / i
+            if path.is_dir():
+                continue  # Path already exists
+            elif path.exists():
+                _err(
+                    3,
+                    f"{path} is not a directory! Expect more errors. Maybe you need to run `rm '{path}'`?",
+                )
+                continue
+
+            if self.dry_run:
+                _dry(f"Make directory {path}")
+            else:
+                try:
+                    path.mkdir()
+                    count += 1
+                except NotADirectoryError:
+                    _err(4, f"Could not create directory at {path}")
+
+        return count
+
+    def process_links(self, links: list[pathlib.Path]) -> int:
+        """
+        Create symlinks in the target folder, with data from `Config.browse_source`.
+
+        Will return the number of links created/deleted.
+        """
+        count = 0
+        need_p_hint = False
+        for i in links:
+            path = self.target / i
+            # target refers to the [expected] target of the [newly created] link
+            target = self.source / i
+            # Case 0: File's parent doesn't exist or isn't a directory (only checked if not on delete mode)
+            if not path.parent.is_dir() and not self.delete_mode:
+                _err(0, f"{path} does not have a valid parent directory, ignoring...")
+                need_p_hint = True
+
+            # Case 1: File doesn't exist, but it's parent exists
+            elif not path.exists():
+                if self.delete_mode:
+                    pass
+                elif self.dry_run:
+                    _dry(f"Create link at \033[2m{path}\033[0m")
+                else:
+                    path.symlink_to(target)
+                    count += 1
+
+            # Case 2: File exists but isn't a symlink or is a symlink to an unexpected path
+            elif not path.is_symlink():
+                _err(1, f"{path} is not a symlink. Ignoring...")
+
+            elif not path.readlink().samefile(target):
+                _err(2, f"{path} is a symlink to an unexpected location. Ignoring...")
+
+            # Case 3: File is a symlink to an expected path
+            else:
+                if not self.delete_mode:
+                    pass
+                elif self.dry_run:
+                    _dry(f"Remove link \033[2m{path}\033[0m")
+                else:
+                    path.unlink()
+                    count += 1
+
+        if need_p_hint:
+            _hint(
+                "if you want to create parent directories, run stowne with --create-dirs/-p"
+            )
+
+        return count
+
+    @classmethod
+    def from_args(args) -> "Config":
+        """
+        Get `Config` from `argparse` output, as returned by `parse_args`.
+        """
+        path = args.source / Config.CONF_PATH
+        kwargs = {
+            "dry_run": args.dry_run,
+            "delete_mode": args.delete,
+            "source": args.source,
+            "target": args.target,
+        }
+
+        if not path.exists():
+            _warn(f"Config file at {path.resolve()} not found, using defaults")
+            return Config(config_path=None, **kwargs)
+
+        return Config.from_file(path, **kwargs)
+
+    @classmethod
+    def from_file(
+        config_file_path: str | pathlib.Path,
+        source: str | pathlib.Path,
+        target: str | pathlib.Path,
+        **kwargs,
+    ) -> "Config":
+        """
+        Get `Config` from a `.stowne.toml` file.
+        """
+        return Config(
+            config_path=config_file_path.resolve(),
+            **tomllib.load(open(config_file_path, "rb")),
+            **kwargs,
+        )
 
 
-CONF_PATH = pathlib.Path(".stowne.toml")
+# Printing and logging facilities
 exit_code = 0
 
 
-def keyprint(ansi, name, *args, **kwargs):
+def _keyprint(ansi, name, *args, **kwargs):
     print("\033[%s;1m%s\033[0m" % (ansi, name), *args, **kwargs, file=sys.stderr)
 
 
-def err(err_inx, *args, **kwargs):
+def _err(err_inx, *args, **kwargs):
     global exit_code
     exit_code |= 1 << err_inx
-    keyprint(31, "ERROR", *args, **kwargs)
+    _keyprint(31, "ERROR", *args, **kwargs)
 
 
-def hint(*args, **kwargs):
-    keyprint(33, "HINT", *args, end="\n\n", **kwargs)
+def _hint(*args, **kwargs):
+    _keyprint(33, "HINT", *args, end="\n\n", **kwargs)
 
 
-def dry(*args, **kwargs):
-    keyprint(34, "DRY RUN", *args, **kwargs)
+def _dry(*args, **kwargs):
+    _keyprint(34, "DRY RUN", *args, **kwargs)
 
 
-def warn(*args, **kwargs):
-    keyprint(35, "WARNING", *args, **kwargs)
+def _warn(*args, **kwargs):
+    _keyprint(35, "WARNING", *args, **kwargs)
 
 
-def _browse_source_abs(path: pathlib.Path, hidden_files: list[pathlib.Path]):
-    dirs, links = [path], []
-    for i in path.iterdir():
-        # Check if path is symlinked
-        if i.is_symlink():
-            warn("Path %s is a symlink, ignoring" % i)
-
-        # Check if path is excluded
-        elif any([i.samefile(j) for j in hidden_files]):
-            continue
-
-        elif i.is_dir():
-            newdirs, newlinks = _browse_source_abs(i, hidden_files)
-            dirs += newdirs
-            links += newlinks
-
-        else:
-            links.append(i)
-
-    return dirs, links
-
-
-def browse_source(config: Config):
-    # TODO: use pathlib.Path.full_match instead of pre-globbing all hidden files
-    # when python 3.13 is in debian oldstable
-    hidden_files = [
-        config.source / j
-        for i in config.exclude
-        for j in glob.glob(i, root_dir=config.source, include_hidden=True)
-    ]
-    if config.config_path is not None:
-        hidden_files.append(config.config_path)
-    assert all([i.is_absolute() for i in hidden_files])
-
-    dirs, links = _browse_source_abs(config.source, hidden_files)
-    dirs = [i.relative_to(config.source) for i in dirs]
-    links = [i.relative_to(config.source) for i in links]
-
-    return dirs, links
-
-
-def create_dirs(dest: pathlib.Path, dirs: list[pathlib.Path], dry_run: bool):
-    count = 0
-    for i in dirs:
-        path = dest / i
-        if path.is_dir():
-            continue  # Path already exists
-        elif path.exists():
-            err(
-                3,
-                f"{path} is not a directory! Expect more errors. Maybe you need to run `rm '{path}'`?",
-            )
-            continue
-
-        if dry_run:
-            dry(f"Make directory {path}")
-        else:
-            try:
-                path.mkdir()
-                count += 1
-            except NotADirectoryError:
-                err(4, f"Could not create directory at {path}")
-
-    return count
-
-
-def process_links(
-    dest: pathlib.Path,
-    source: pathlib.Path,
-    links: list[pathlib.Path],
-    delete_mode: bool,
-    dry_run: bool,
-):
-    count = 0
-    need_p_hint = False
-    for i in links:
-        path = dest / i
-        target = source / i
-        # Case 0: File's parent doesn't exist or isn't a directory (only checked if not on delete mode)
-        if not path.parent.is_dir() and not delete_mode:
-            err(0, f"{path} does not have a valid parent directory, ignoring...")
-            need_p_hint = True
-
-        # Case 1: File doesn't exist, but it's parent exists
-        elif not path.exists():
-            if delete_mode:
-                pass
-            elif dry_run:
-                dry(f"Create link at \033[2m{path}\033[0m")
-            else:
-                path.symlink_to(target)
-                count += 1
-
-        # Case 2: File exists but isn't a symlink or is a symlink to an unexpected path
-        elif not path.is_symlink():
-            err(1, f"{path} is not a symlink. Ignoring...")
-
-        elif not path.readlink().samefile(target):
-            err(2, f"{path} is a symlink to an unexpected location. Ignoring...")
-
-        # Case 3: File is a symlink to an expected path
-        else:
-            if not delete_mode:
-                pass
-            elif dry_run:
-                dry(f"Remove link \033[2m{path}\033[0m")
-            else:
-                path.unlink()
-                count += 1
-
-    if need_p_hint:
-        hint(
-            "if you want to create parent directories, run stowne with --create-dirs/-p"
-        )
-
-    return count
-
-
-def read_conf(args):
-    path = args.source / CONF_PATH
-    if not path.exists():
-        warn(f"Config file at {path.resolve()} not found, using defaults")
-        return Config(args=args, config_path=None)
-
-    return Config(
-        args=args, config_path=path.resolve(), **tomllib.load(open(path, "rb"))
-    )
-
-
-def main():
+def parse_args():
     parser = argparse.ArgumentParser(
         prog="stn",
         description="Stowne is a minimal, python-based mass auto-symlinking tool, akin to GNU stow.",
@@ -216,20 +287,25 @@ def main():
     parser.add_argument("-D", "--delete", action="store_true", help="delete symlinks")
 
     args = parser.parse_args()
-    config = read_conf(args)
+
     assert (args.create_dirs and not args.delete) or not args.create_dirs, (
         "-p/--create-dirs should not be present in command line when using -D/--delete"
     )
 
-    source_dirs, source_links = browse_source(config)
+    return args
+
+
+def main():
+    args = parse_args()
+    config = Config.from_args(args)
+
+    source_dirs, source_links = config.browse_source()
     dir_stats, link_stats = 0, 0
 
     if args.create_dirs:
-        dir_stats += create_dirs(config.target, source_dirs, args.dry_run)
+        dir_stats += config.create_dirs(source_dirs)
 
-    link_stats += process_links(
-        config.target, config.source, source_links, args.delete, args.dry_run
-    )
+    link_stats += config.process_links(source_links)
 
     print(
         "%s %d symlinks and %d directories"
