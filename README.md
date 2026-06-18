@@ -1,9 +1,9 @@
 # STOWNE
 
 ```
-usage: stowne [-h] -t TARGET -s SOURCE [-n] [-p] [-D]
+usage: stn [-h] -t TARGET -s SOURCE [-n] [-p] [-D]
 
-Minimal, python-based mass auto-symlinking tool, akin to GNU stow.
+Stowne is a minimal, python-based mass auto-symlinking tool, akin to GNU stow.
 
 options:
   -h, --help            show this help message and exit

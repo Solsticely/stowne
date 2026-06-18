@@ -168,8 +168,8 @@ def read_conf(args):
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="stowne",
-        description="Minimal, python-based mass auto-symlinking tool, akin to GNU stow.",
+        prog="stn",
+        description="Stowne is a minimal, python-based mass auto-symlinking tool, akin to GNU stow.",
     )
     parser.add_argument(
         "-t", "--target", help="directory to make symlinks in", type=pathlib.Path, required=True
