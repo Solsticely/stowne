@@ -14,6 +14,42 @@ call this project 'feature complete and perfect' like some people do (*cough cou
 wheeze* suckless.org *wheeeeeze*), because it's obviously not; but at the same time,
 other than features for my usecases and basic improvements not much will be added.
 
+Some possible future additions include:
+
+1. Use of simple async code.
+
+2. Generic source directory browsing code, so we can reuse code to search a *target
+   directory* to track new files. Keep this minimal though, or maybe even as a
+   separate code module. To keep it simple we might need TODO 8.
+
+   See also TODO 8
+
+3. Use of easy glob-based file tracking, by specifying globs in the configuration
+   file and running something like `stn --track -s ~/Projets/x/dotfiles` to get a
+   list of files to track.
+
+   Depends on TODO 2
+
+4. Renaming 'source' and 'target' directories to 'blueprint' and 'deployment' paths.
+   Or whatever confusing terminology Stow uses.
+
+5. Provide a method of packaging the project so it can be used as a python file and
+   we can import stowne as a library.
+
+   Co-depends on TODO 6
+
+6. Rename [stn](stn) to [stowne.py](stowne.py), and change the 'make a PR' link in
+   the readme to point to the new file.
+
+   Co-depends on TODO 5
+
+7. Write tests (HINT: Convert the tests in this readme to pytest. You can check
+   errors using global exit_code)
+
+8. Separate the `Config` class from the CLI functionality.
+
+   See also TODO 2
+
 ## Usage
 
 ```text
